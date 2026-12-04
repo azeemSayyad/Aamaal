@@ -40,6 +40,88 @@ export function useMushaf() {
   })
 }
 
+/* ------------------------------------------------------------------ */
+/* Ruku, ruba/nisf/salasa, sajda and para-start marks                  */
+/* ------------------------------------------------------------------ */
+/*
+ * Nothing here is looked up from an outside table: every mark is read from the Mushaf text itself.
+ * In this IndoPak text each ayah ends with a separate token holding the ayah-number glyph, and the
+ * print's signs ride on that token:
+ *   U+06E0              ruku sign (ع)                    552 ayahs, plus 6 whose number glyph has the ع built in
+ *   U+F64C / F64D / F64E ربع · نصف · ثلٰثہ cartouche        30 · 30 · 28
+ *   U+F681 … U+F693      ayah number captioned السجدة      the 15 sajda ayahs (22:77 is "عند الشافعی")
+ */
+
+/** Margin labels for a line */
+export type MarginTag = 'ruku' | 'rub' | 'nisf' | 'thulth' | 'sajda'
+
+/** Per-word flags (bitmask) */
+export const WORD_SAJDA = 1
+export const WORD_RUKU_END = 2
+
+export type LineMarks = {
+  /** First ayah line of a para */
+  paraStart?: boolean
+  tags: MarginTag[]
+  /** word index → WORD_* flags */
+  words?: Record<number, number>
+}
+
+const LETTER = /[\u0621-\u064a\u0671-\u06d3\u06fa-\u06fc]/
+/** Ayah-end token: no letters, only the end-of-ayah sign and its number glyph */
+const isAyahEnd = (w: string) => !LETTER.test(w) && /[\u06df\uf500-\uf5ff]/.test(w)
+/** Ruku sign: the combining mark, or an ayah-number glyph drawn with the ع on top (e.g. 7:206) */
+const RUKU_SIGN = /[\u06e0\uf63c\uf683\uf688\uf68a\uf68c\uf68e]/
+/** Ayah-number glyphs captioned السجدة in the Mushaf font */
+const SAJDA_GLYPH = /[\uf681\uf683-\uf68a\uf68c-\uf68e\uf692\uf693]/
+const QUARTER_TAGS: [string, MarginTag][] = [
+  ['\uf64c', 'rub'],
+  ['\uf64d', 'nisf'],
+  ['\uf64e', 'thulth'],
+]
+
+/** The ربع/نصف/ثلٰثہ cartouches are drawn as margin labels instead (inline they overlap the next line) */
+export const stripQuarterSigns = (w: string) => w.replace(/[\uf64c-\uf64e]/g, '')
+
+/** marks[page - 1][line] for the whole Mushaf */
+export function markMushaf(m: Mushaf): LineMarks[][] {
+  const out: LineMarks[][] = m.pages.map((p) => p.lines.map(() => ({ tags: [] })))
+  const flag = (lm: LineMarks, word: number, f: number) => {
+    lm.words ??= {}
+    lm.words[word] = (lm.words[word] ?? 0) | f
+  }
+
+  // Words of the ayah being read (an ayah can run across lines and pages)
+  let ayah: [page: number, line: number, word: number][] = []
+  m.pages.forEach((pg, p) =>
+    pg.lines.forEach((line, l) => {
+      if (line[0] === 's') ayah = []
+      if (line[0] !== 'a') return
+      line[2].forEach((w, i) => {
+        ayah.push([p, l, i])
+        if (!isAyahEnd(w)) return
+        const lm = out[p][l]
+        if (SAJDA_GLYPH.test(w)) {
+          for (const [ap, al, ai] of ayah) flag(out[ap][al], ai, WORD_SAJDA)
+          lm.tags.push('sajda')
+        }
+        if (RUKU_SIGN.test(w)) {
+          flag(lm, i, WORD_RUKU_END)
+          lm.tags.push('ruku')
+        }
+        for (const [ch, tag] of QUARTER_TAGS) if (w.includes(ch)) lm.tags.push(tag)
+        ayah = []
+      })
+    }),
+  )
+
+  for (const j of m.juz) {
+    const l = m.pages[j.page - 1]?.lines.findIndex((x) => x[0] === 'a') ?? -1
+    if (l >= 0) out[j.page - 1][l].paraStart = true
+  }
+  return out
+}
+
 /* Last page read, remembered on this device */
 const LAST_PAGE_KEY = 'aamaal.quran.page'
 

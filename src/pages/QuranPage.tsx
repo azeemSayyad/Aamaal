@@ -1,14 +1,20 @@
 import { Bookmark, ChevronLeft, LayoutList } from 'lucide-react'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { ErrorState, PageLoader } from '../components/ui'
 import {
   getLastPage,
   LINES_PER_PAGE,
+  markMushaf,
   printedPage,
   readingMark,
   saveLastPage,
+  stripQuarterSigns,
   useMushaf,
+  WORD_RUKU_END,
+  WORD_SAJDA,
+  type LineMarks,
+  type MarginTag,
   type Mushaf,
   type MushafLine,
 } from '../lib/quran'
@@ -38,6 +44,7 @@ export function QuranReaderPage() {
   const scroller = useRef<HTMLDivElement>(null)
   const [page, setPage] = useState(initialPage) // layout page, 1-based
   const mark = readingMark.use()
+  const marks = useMemo(() => (mushaf ? markMushaf(mushaf) : []), [mushaf])
 
   const total = mushaf?.pages.length ?? 0
 
@@ -119,6 +126,7 @@ export function QuranReaderPage() {
               <Page
                 mushaf={mushaf}
                 pageNo={i + 1}
+                marks={marks[i]}
                 markedLine={!daily && mark?.page === i + 1 ? mark.line : null}
                 onToggleMark={daily ? undefined : toggleMark}
               />
@@ -137,11 +145,14 @@ export function QuranReaderPage() {
 const Page = memo(function Page({
   mushaf,
   pageNo,
+  marks,
   markedLine,
   onToggleMark,
 }: {
   mushaf: Mushaf
   pageNo: number
+  /** Ruku, ruba/nisf/salasa, sajda and para-start marks for each line */
+  marks: LineMarks[]
   markedLine: number | null
   /** Omitted in daily-surah mode (no marking) */
   onToggleMark?: (page: number, line: number) => void
@@ -155,7 +166,7 @@ const Page = memo(function Page({
     <article
       dir="rtl"
       aria-label={`Page ${printedPage(pageNo)}`}
-      className="@container flex aspect-[1/1.5] max-h-full w-full max-w-[min(100%,calc((100dvh-4rem)/1.5))] flex-col rounded-sm bg-[#fffdf4] p-[2.2cqw] text-stone-900 shadow-md"
+      className="@container flex aspect-[1/1.5] max-h-full w-full max-w-[min(100%,calc((100dvh-4rem)/1.5))] flex-col rounded-sm bg-[#fffdf4] p-[2.2cqw] pl-[7cqw] text-stone-900 shadow-md"
     >
       {/* Running header: para (right) · surah (left) */}
       <div className="flex shrink-0 items-center justify-between px-[1cqw] pb-[0.8cqw] text-[3.4cqw] font-medium text-emerald-900">
@@ -177,6 +188,7 @@ const Page = memo(function Page({
               line={line}
               mushaf={mushaf}
               short={short}
+              marks={marks[i]}
               marked={markedLine === i}
               onToggleMark={onToggleMark && line[0] === 'a' ? () => onToggleMark(pageNo, i) : undefined}
             />
@@ -200,12 +212,14 @@ function Line({
   line,
   mushaf,
   short,
+  marks,
   marked,
   onToggleMark,
 }: {
   line: MushafLine
   mushaf: Mushaf
   short: boolean
+  marks: LineMarks
   marked: boolean
   onToggleMark?: () => void
 }) {
@@ -253,7 +267,11 @@ function Line({
       ref={ref}
       onClick={onToggleMark}
       aria-pressed={onToggleMark ? marked : undefined}
-      className={cn(rowCls, onToggleMark && 'cursor-pointer', marked && 'bg-amber-100/70')}
+      className={cn(
+        rowCls,
+        onToggleMark && 'cursor-pointer',
+        marked ? 'bg-amber-100/70' : marks.paraStart && 'bg-emerald-100/60',
+      )}
     >
       <div
         className={cn(
@@ -262,10 +280,22 @@ function Line({
         )}
         style={scale < 1 ? { transform: `scaleX(${scale})`, transformOrigin: 'center' } : undefined}
       >
-        {words.map((w, i) => (
-          <span key={i}>{w}</span>
-        ))}
+        {words.map((w, i) => {
+          const f = marks.words?.[i] ?? 0
+          return (
+            <span
+              key={i}
+              className={cn(
+                f & WORD_SAJDA && 'bg-rose-100 text-rose-950',
+                f & WORD_RUKU_END && 'text-emerald-700',
+              )}
+            >
+              {stripQuarterSigns(w)}
+            </span>
+          )
+        })}
       </div>
+      {marks.tags.length > 0 && <MarginTags tags={marks.tags} />}
       {/* "Stopped here" ribbon at the start (right edge) of the marked line */}
       {marked && (
         <Bookmark
@@ -273,6 +303,30 @@ function Line({
           className="absolute top-0 right-[-0.4cqw] h-[4.2cqw] w-[4.2cqw] fill-amber-500 text-amber-600"
         />
       )}
+    </div>
+  )
+}
+
+const TAG_LABEL: Record<MarginTag, { text: string; cls: string }> = {
+  ruku: { text: 'ع', cls: 'text-emerald-700' },
+  rub: { text: 'ربع', cls: 'text-amber-700' },
+  nisf: { text: 'نصف', cls: 'text-amber-700' },
+  thulth: { text: 'ثلٰثہ', cls: 'text-amber-700' },
+  sajda: { text: 'سجدہ', cls: 'text-rose-700' },
+}
+
+/** Labels in the page's left margin, beside the line where the ayah ends (like the printed Mushaf) */
+function MarginTags({ tags }: { tags: MarginTag[] }) {
+  return (
+    <div
+      aria-label={tags.join(', ')}
+      className="pointer-events-none absolute top-1/2 right-[calc(100%+1.4cqw+2px)] flex w-[5.4cqw] -translate-y-1/2 flex-col items-center gap-[0.5cqw] text-[2.8cqw] leading-none font-bold"
+    >
+      {tags.map((t) => (
+        <span key={t} className={TAG_LABEL[t].cls}>
+          {TAG_LABEL[t].text}
+        </span>
+      ))}
     </div>
   )
 }
