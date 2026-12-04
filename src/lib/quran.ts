@@ -32,12 +32,36 @@ export function useMushaf() {
     queryFn: async () => {
       const res = await fetch('/mushaf/indopak-13.json')
       if (!res.ok) throw new Error(`Couldn't load the Quran (${res.status})`)
-      return (await res.json()) as Mushaf
+      return fixParaBoundaries((await res.json()) as Mushaf)
     },
     staleTime: Infinity,
     // Already cached by the service worker; keep it out of the IndexedDB query cache
     meta: { persist: false },
   })
+}
+
+/** Para-end flower drawn after the last ayah of each para */
+const PARA_END = '\uf650'
+
+/**
+ * The file's juz table follows a different division for a few paras (e.g. it starts para 7 at 5:78),
+ * but this IndoPak Mushaf marks its own para ends with a flower. Take para starts from those flowers
+ * (para 7 وَاِذَا سَمِعُوْا, 11 یَعْتَذِرُوْنَ, 14 رُبَمَا, 20 اَمَّنْ خَلَقَ) and relabel the pages to match.
+ */
+function fixParaBoundaries(m: Mushaf): Mushaf {
+  const starts = [1]
+  m.pages.forEach((pg, p) => {
+    if (p + 2 <= m.pages.length && pg.lines.some((l) => l[0] === 'a' && l[2].some((w) => w.includes(PARA_END))))
+      starts.push(p + 2)
+  })
+  if (starts.length !== m.juz.length) return m // unexpected data: leave as is
+  const juz = m.juz.map((j, i) => ({ ...j, page: starts[i] }))
+  let n = 0
+  const pages = m.pages.map((pg, p) => {
+    while (n < starts.length && starts[n] <= p + 1) n++
+    return pg.juz === n ? pg : { ...pg, juz: n }
+  })
+  return { ...m, juz, pages }
 }
 
 /* ------------------------------------------------------------------ */
@@ -62,6 +86,8 @@ export const WORD_RUKU_END = 2
 export type LineMarks = {
   /** First ayah line of a para */
   paraStart?: boolean
+  /** Ruku ending on this line: its number within the surah (shown above the ع) and within the para (below) */
+  ruku?: { surah: number; para: number }
   tags: MarginTag[]
   /** word index → WORD_* flags */
   words?: Record<number, number>
@@ -93,9 +119,15 @@ export function markMushaf(m: Mushaf): LineMarks[][] {
 
   // Words of the ayah being read (an ayah can run across lines and pages)
   let ayah: [page: number, line: number, word: number][] = []
+  // Rukus counted so far in the current surah and para
+  let surahRuku = 0
+  let paraRuku = 0
   m.pages.forEach((pg, p) =>
     pg.lines.forEach((line, l) => {
-      if (line[0] === 's') ayah = []
+      if (line[0] === 's') {
+        ayah = []
+        surahRuku = 0
+      }
       if (line[0] !== 'a') return
       line[2].forEach((w, i) => {
         ayah.push([p, l, i])
@@ -108,7 +140,9 @@ export function markMushaf(m: Mushaf): LineMarks[][] {
         if (RUKU_SIGN.test(w)) {
           flag(lm, i, WORD_RUKU_END)
           lm.tags.push('ruku')
+          lm.ruku = { surah: ++surahRuku, para: ++paraRuku }
         }
+        if (w.includes(PARA_END)) paraRuku = 0
         for (const [ch, tag] of QUARTER_TAGS) if (w.includes(ch)) lm.tags.push(tag)
         ayah = []
       })

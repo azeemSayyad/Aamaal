@@ -99,7 +99,7 @@ export function QuranReaderPage() {
           <ChevronLeft className="h-6 w-6" />
         </button>
         <button onClick={() => navigate('/quran')} className="min-w-0 flex-1 text-left">
-          <div className="truncate text-sm leading-tight font-semibold">{surah ? surah.en : 'Quran'}</div>
+          <div className="truncate text-sm leading-tight font-semibold">{surah ? `${surah.n}. ${surah.en}` : 'Quran'}</div>
           <div className="text-[11px] text-emerald-200">
             Para {current?.juz} · Page {printedPage(page)}
           </div>
@@ -166,12 +166,12 @@ const Page = memo(function Page({
     <article
       dir="rtl"
       aria-label={`Page ${printedPage(pageNo)}`}
-      className="@container flex aspect-[1/1.5] max-h-full w-full max-w-[min(100%,calc((100dvh-4rem)/1.5))] flex-col rounded-sm bg-[#fffdf4] p-[2.2cqw] pl-[7cqw] text-stone-900 shadow-md"
+      className="@container flex h-full w-full max-w-[min(100%,calc((100dvh-4rem)/1.5))] flex-col rounded-sm bg-[#fffdf4] p-[2.2cqw] pl-[7cqw] text-stone-900 shadow-md"
     >
       {/* Running header: para (right) · surah (left) */}
       <div className="flex shrink-0 items-center justify-between px-[1cqw] pb-[0.8cqw] text-[3.4cqw] font-medium text-emerald-900">
         <span>پارہ {page.juz}</span>
-        <span>{surah?.ar}</span>
+        <span>{surah && `${urduNum(surah.n)} · ${surah.ar}`}</span>
       </div>
 
       {/* Framed text area */}
@@ -270,7 +270,7 @@ function Line({
       className={cn(
         rowCls,
         onToggleMark && 'cursor-pointer',
-        marked ? 'bg-amber-100/70' : marks.paraStart && 'bg-emerald-100/60',
+        marked ? 'bg-amber-100/70' : marks.paraStart && 'bg-emerald-200/70',
       )}
     >
       <div
@@ -295,7 +295,7 @@ function Line({
           )
         })}
       </div>
-      {marks.tags.length > 0 && <MarginTags tags={marks.tags} />}
+      {marks.tags.length > 0 && <MarginTags tags={marks.tags} ruku={marks.ruku} />}
       {/* "Stopped here" ribbon at the start (right edge) of the marked line */}
       {marked && (
         <Bookmark
@@ -315,18 +315,34 @@ const TAG_LABEL: Record<MarginTag, { text: string; cls: string }> = {
   sajda: { text: 'سجدہ', cls: 'text-rose-700' },
 }
 
-/** Labels in the page's left margin, beside the line where the ayah ends (like the printed Mushaf) */
-function MarginTags({ tags }: { tags: MarginTag[] }) {
+/** Urdu (extended Arabic-Indic) digits, as printed in IndoPak Mushafs */
+const urduNum = (n: number) => String(n).replace(/\d/g, (d) => String.fromCharCode(0x06f0 + Number(d)))
+
+/**
+ * Labels in the page's left margin, beside the line where the ayah ends (like the printed Mushaf).
+ * Ruku: number within the surah above the ع, number within the para below it.
+ */
+function MarginTags({ tags, ruku }: { tags: MarginTag[]; ruku?: LineMarks['ruku'] }) {
   return (
     <div
-      aria-label={tags.join(', ')}
+      aria-label={tags
+        .map((t) => (t === 'ruku' && ruku ? `ruku ${ruku.surah} of surah, ${ruku.para} of para` : t))
+        .join(', ')}
       className="pointer-events-none absolute top-1/2 right-[calc(100%+1.4cqw+2px)] flex w-[5.4cqw] -translate-y-1/2 flex-col items-center gap-[0.5cqw] text-[2.8cqw] leading-none font-bold"
     >
-      {tags.map((t) => (
-        <span key={t} className={TAG_LABEL[t].cls}>
-          {TAG_LABEL[t].text}
-        </span>
-      ))}
+      {tags.map((t) =>
+        t === 'ruku' && ruku ? (
+          <span key={t} className="flex flex-col items-center gap-[0.3cqw] text-emerald-700">
+            <span className="text-[3cqw]">{urduNum(ruku.surah)}</span>
+            <span className="rounded-[0.6cqw] bg-emerald-700 px-[0.6cqw] py-[0.3cqw] text-white">ع</span>
+            <span className="text-[3cqw]">{urduNum(ruku.para)}</span>
+          </span>
+        ) : (
+          <span key={t} className={TAG_LABEL[t].cls}>
+            {TAG_LABEL[t].text}
+          </span>
+        ),
+      )}
     </div>
   )
 }
