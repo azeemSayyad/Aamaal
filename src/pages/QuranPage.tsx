@@ -4,15 +4,16 @@ import { useNavigate, useSearchParams } from 'react-router'
 import { ErrorState, PageLoader } from '../components/ui'
 import {
   getLastPage,
-  LINES_PER_PAGE,
   markMushaf,
   printedPage,
-  readingMark,
+  readingMarks,
   saveLastPage,
   stripQuarterSigns,
+  useLayout,
   useMushaf,
   WORD_RUKU_END,
   WORD_SAJDA,
+  type Layout,
   type LineMarks,
   type MarginTag,
   type Mushaf,
@@ -24,14 +25,14 @@ import { cn } from '../lib/utils'
 const RENDER_WINDOW = 2
 
 /** Page to open: ?page=<layout page>, else the "stopped here" mark, else the last page read */
-function initialPage() {
+function initialPage(layout: Layout) {
   const fromUrl = Number(new URLSearchParams(location.search).get('page'))
   if (Number.isInteger(fromUrl) && fromUrl >= 1) return fromUrl
-  return readingMark.read()?.page ?? getLastPage()
+  return readingMarks[layout].read()?.page ?? getLastPage(layout)
 }
 
 /**
- * 13-line IndoPak Mushaf reader (/quran/read). Pages sit in a right-to-left horizontal
+ * IndoPak Mushaf reader (/quran/read), in the 15- or 13-line layout chosen on this device. Pages sit in a right-to-left horizontal
  * scroller with snap points, so swiping turns pages like a printed Mushaf.
  * Tapping a line marks "stopped here"; tapping it again clears the mark.
  * Daily surahs (?daily=1) are read separately: they never move Continue reading or the mark.
@@ -40,9 +41,11 @@ export function QuranReaderPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const daily = params.get('daily') === '1'
+  const layout = useLayout()
+  const readingMark = readingMarks[layout]
   const { data: mushaf, isLoading, error, refetch } = useMushaf()
   const scroller = useRef<HTMLDivElement>(null)
-  const [page, setPage] = useState(initialPage) // layout page, 1-based
+  const [page, setPage] = useState(() => initialPage(layout)) // layout page, 1-based
   const mark = readingMark.use()
   const marks = useMemo(() => (mushaf ? markMushaf(mushaf) : []), [mushaf])
 
@@ -72,14 +75,17 @@ export function QuranReaderPage() {
   // Remember the page; keep the URL in sync so a reload opens the same page
   useEffect(() => {
     if (!total) return
-    if (!daily) saveLastPage(page)
+    if (!daily) saveLastPage(layout, page)
     setParams(daily ? { page: String(page), daily: '1' } : { page: String(page) }, { replace: true })
-  }, [page, total, daily, setParams])
+  }, [page, total, daily, layout, setParams])
 
-  const toggleMark = useCallback((p: number, line: number) => {
-    const cur = readingMark.read()
-    readingMark.write(cur?.page === p && cur.line === line ? null : { page: p, line })
-  }, [])
+  const toggleMark = useCallback(
+    (p: number, line: number) => {
+      const cur = readingMark.read()
+      readingMark.write(cur?.page === p && cur.line === line ? null : { page: p, line })
+    },
+    [readingMark],
+  )
 
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />
   if (isLoading || !mushaf) return <PageLoader />
@@ -101,7 +107,7 @@ export function QuranReaderPage() {
         <button onClick={() => navigate('/quran')} className="min-w-0 flex-1 text-left">
           <div className="truncate text-sm leading-tight font-semibold">{surah ? `${surah.n}. ${surah.en}` : 'Quran'}</div>
           <div className="text-[11px] text-emerald-200">
-            Para {current?.juz} · Page {printedPage(page)}
+            Para {current?.juz} · Page {printedPage(mushaf, page)}
           </div>
         </button>
         <button
@@ -121,7 +127,7 @@ export function QuranReaderPage() {
         className="no-scrollbar flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden"
       >
         {mushaf.pages.map((_, i) => (
-          <div key={i} className="flex h-full w-full shrink-0 snap-center items-center justify-center p-2">
+          <div key={i} className="flex h-full w-full shrink-0 snap-center items-center justify-center p-1">
             {Math.abs(i + 1 - page) <= RENDER_WINDOW && (
               <Page
                 mushaf={mushaf}
@@ -160,13 +166,14 @@ const Page = memo(function Page({
   const page = mushaf.pages[pageNo - 1]
   const surah = page.surah ? mushaf.surahs[page.surah - 1] : undefined
   // Short pages (Al-Fatihah, start of Al-Baqarah) are centred vertically like the print
-  const short = page.lines.length < LINES_PER_PAGE && pageNo <= 2
+  const lines = mushaf.layout.lines
+  const short = page.lines.length < lines && pageNo <= 2
 
   return (
     <article
       dir="rtl"
-      aria-label={`Page ${printedPage(pageNo)}`}
-      className="@container flex h-full w-full max-w-[min(100%,calc((100dvh-4rem)/1.5))] flex-col rounded-sm bg-[#fffdf4] p-[2.2cqw] pl-[7cqw] text-stone-900 shadow-md"
+      aria-label={`Page ${printedPage(mushaf, pageNo)}`}
+      className="@container flex h-full w-full max-w-[min(100%,calc((100dvh-4rem)/1.5))] flex-col rounded-sm bg-[#fffdf4] p-[1.4cqw] pl-[5.4cqw] text-stone-900 shadow-md"
     >
       {/* Running header: para (right) · surah (left) */}
       <div className="flex shrink-0 items-center justify-between px-[1cqw] pb-[0.8cqw] text-[3.4cqw] font-medium text-emerald-900">
@@ -175,12 +182,13 @@ const Page = memo(function Page({
       </div>
 
       {/* Framed text area */}
-      <div className="flex min-h-0 flex-1 flex-col border-[0.6cqw] border-double border-emerald-800/70 p-[0.8cqw]">
+      <div className="flex min-h-0 flex-1 flex-col border-[0.6cqw] border-double border-emerald-800/70 p-[0.4cqw]">
         <div
           className={cn(
             'grid min-h-0 flex-1 border border-emerald-800/30',
-            short ? 'content-center' : 'grid-rows-[repeat(13,minmax(0,1fr))]',
+            short && 'content-center',
           )}
+          style={short ? undefined : { gridTemplateRows: `repeat(${lines}, minmax(0, 1fr))` }}
         >
           {page.lines.map((line, i) => (
             <Line
@@ -198,7 +206,7 @@ const Page = memo(function Page({
 
       {/* Page number */}
       <div className="shrink-0 pt-[0.8cqw] text-center text-[3cqw] font-medium text-stone-500" dir="ltr">
-        {printedPage(pageNo)}
+        {printedPage(mushaf, pageNo)}
       </div>
     </article>
   )
@@ -206,8 +214,11 @@ const Page = memo(function Page({
 
 /**
  * A single line. Ayah lines are justified edge to edge (word spacing stretches like the print);
- * if a line is slightly too long for the screen it is compressed horizontally instead of wrapping.
+ * if a line is too long for the screen it is shrunk evenly (not squeezed) instead of wrapping.
  */
+/** How much taller than wide ayah letters are drawn (rows have spare height, lines are full width) */
+const TALLER = 1.15
+
 function Line({
   line,
   mushaf,
@@ -224,17 +235,26 @@ function Line({
   onToggleMark?: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const [scale, setScale] = useState(1)
 
+  // Sized directly on the element (not React state) so each measurement starts from the unscaled line
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const fit = () => {
       const inner = el.firstElementChild as HTMLElement | null
       if (!inner) return
+      inner.style.width = ''
+      inner.style.transform = ''
+      const avail = inner.clientWidth
       const natural = inner.scrollWidth
-      const avail = el.clientWidth
-      setScale(natural > avail && avail > 0 ? avail / natural : 1)
+      if (!avail) return
+      // Too long: lay the line out at its natural width, then scale it down to fit, anchored at the right
+      const sx = Math.min(1, avail / natural)
+      if (sx < 1) inner.style.width = `${natural}px`
+      // Lines are limited by width, not height: use some of the spare height by drawing letters taller
+      const room = (el.clientHeight * 0.92) / inner.offsetHeight
+      const sy = Math.max(sx, Math.min(sx * TALLER, room))
+      if (sx < 1 || sy > 1) inner.style.transform = `scale(${sx}, ${sy})`
     }
     fit()
     void document.fonts?.ready.then(fit)
@@ -244,7 +264,7 @@ function Line({
   }, [line])
 
   const rowCls = cn(
-    'relative flex min-w-0 items-center border-b border-emerald-800/15 px-[1.2cqw] last:border-b-0',
+    'relative flex min-w-0 items-center border-b border-emerald-800/15 px-[0.5cqw] last:border-b-0',
     short && 'py-[1.4cqw]',
   )
 
@@ -252,7 +272,7 @@ function Line({
     const s = mushaf.surahs[line[1] - 1]
     return (
       <div className={rowCls}>
-        <div className="mx-auto flex w-[78%] items-center justify-center rounded-full border border-emerald-800/50 bg-emerald-50 py-[0.4cqw] font-quran text-[4.8cqw] leading-[1.5] text-emerald-900">
+        <div className="mx-auto flex w-[78%] items-center justify-center rounded-full border border-emerald-800/50 bg-emerald-50 py-[0.4cqw] font-quran text-[5.4cqw] leading-[1.5] text-emerald-900">
           سُوْرَۃُ {s.ar}
         </div>
       </div>
@@ -270,15 +290,16 @@ function Line({
       className={cn(
         rowCls,
         onToggleMark && 'cursor-pointer',
-        marked ? 'bg-amber-100/70' : marks.paraStart && 'bg-emerald-200/70',
+        marked ? 'bg-amber-100/70' : (marks.paraStart || marks.surahStart) && 'bg-emerald-200/70',
       )}
     >
       <div
         className={cn(
-          'flex w-full items-center font-quran text-[6.6cqw] leading-[1.5] whitespace-nowrap',
-          centered ? 'justify-center gap-[0.9cqw]' : 'justify-between',
+          'flex w-full shrink-0 origin-right items-center font-quran leading-[1.5] whitespace-nowrap',
+          // 15-line pages carry more words per line, so their text is a little smaller
+          mushaf.layout.lines === 15 ? 'text-[6.8cqw]' : 'text-[8cqw]',
+          centered ? 'justify-center gap-[1cqw]' : 'justify-between gap-[0.9cqw]',
         )}
-        style={scale < 1 ? { transform: `scaleX(${scale})`, transformOrigin: 'center' } : undefined}
       >
         {words.map((w, i) => {
           const f = marks.words?.[i] ?? 0
@@ -311,8 +332,8 @@ const TAG_LABEL: Record<MarginTag, { text: string; cls: string }> = {
   ruku: { text: 'ع', cls: 'text-emerald-700' },
   rub: { text: 'ربع', cls: 'text-amber-700' },
   nisf: { text: 'نصف', cls: 'text-amber-700' },
-  thulth: { text: 'ثلٰثہ', cls: 'text-amber-700' },
-  sajda: { text: 'سجدہ', cls: 'text-rose-700' },
+  thulth: { text: 'ثلٰثہ', cls: 'text-amber-700 text-[2.1cqw]' },
+  sajda: { text: 'سجدہ', cls: 'text-rose-700 text-[2.1cqw]' },
 }
 
 /** Urdu (extended Arabic-Indic) digits, as printed in IndoPak Mushafs */
@@ -328,14 +349,14 @@ function MarginTags({ tags, ruku }: { tags: MarginTag[]; ruku?: LineMarks['ruku'
       aria-label={tags
         .map((t) => (t === 'ruku' && ruku ? `ruku ${ruku.surah} of surah, ${ruku.para} of para` : t))
         .join(', ')}
-      className="pointer-events-none absolute top-1/2 right-[calc(100%+1.4cqw+2px)] flex w-[5.4cqw] -translate-y-1/2 flex-col items-center gap-[0.5cqw] text-[2.8cqw] leading-none font-bold"
+      className="pointer-events-none absolute top-1/2 right-[calc(100%+1cqw+2px)] flex w-[4.2cqw] -translate-y-1/2 flex-col items-center gap-[0.4cqw] text-[2.5cqw] leading-none font-bold"
     >
       {tags.map((t) =>
         t === 'ruku' && ruku ? (
           <span key={t} className="flex flex-col items-center gap-[0.3cqw] text-emerald-700">
-            <span className="text-[3cqw]">{urduNum(ruku.surah)}</span>
+            <span className="text-[2.7cqw]">{urduNum(ruku.surah)}</span>
             <span className="rounded-[0.6cqw] bg-emerald-700 px-[0.6cqw] py-[0.3cqw] text-white">ع</span>
-            <span className="text-[3cqw]">{urduNum(ruku.para)}</span>
+            <span className="text-[2.7cqw]">{urduNum(ruku.para)}</span>
           </span>
         ) : (
           <span key={t} className={TAG_LABEL[t].cls}>

@@ -6,12 +6,16 @@ import { Card, ErrorState, PageLoader, Segmented, SectionTitle } from '../compon
 import {
   favouriteSurahs,
   getLastPage,
+  LAYOUTS,
+  mushafLayout,
   printedPage,
-  readingMark,
+  readingMarks,
   saveLastPage,
   searchMushaf,
   toggleFavouriteSurah,
+  useLayout,
   useMushaf,
+  type Layout,
   type Mushaf,
 } from '../lib/quran'
 import { cn } from '../lib/utils'
@@ -22,6 +26,8 @@ import { cn } from '../lib/utils'
  */
 export function QuranHomePage() {
   const navigate = useNavigate()
+  const layout = useLayout()
+  const readingMark = readingMarks[layout]
   const { data: mushaf, isLoading, error, refetch } = useMushaf()
   const [query, setQuery] = useState('')
   const [tab, setTab] = useState<'surah' | 'para'>('surah')
@@ -36,14 +42,29 @@ export function QuranHomePage() {
   const open = (page: number, mode: 'continue' | 'daily' | 'browse' = 'browse') => {
     if (mode === 'browse') {
       readingMark.write(null)
-      saveLastPage(page)
+      saveLastPage(layout, page)
     }
     navigate(`/quran/read?page=${page}${mode === 'daily' ? '&daily=1' : ''}`)
   }
 
   return (
     <div className={cn('mx-auto min-h-dvh max-w-lg bg-stone-50 sm:border-x sm:border-stone-200', NAV_SPACE)}>
-      <PageHeader title="Quran" subtitle="13-line IndoPak" />
+      <PageHeader
+        title="Quran"
+        subtitle={LAYOUTS[layout].label}
+        actions={
+          // Lines per page, remembered on this device; each layout keeps its own reading place
+          <Segmented
+            size="sm"
+            value={String(layout) as `${Layout}`}
+            onChange={(v) => mushafLayout.write(Number(v) as Layout)}
+            options={[
+              { value: '15', label: '15 lines' },
+              { value: '13', label: '13 lines' },
+            ]}
+          />
+        }
+      />
 
       {error ? (
         <ErrorState error={error} onRetry={() => refetch()} />
@@ -86,7 +107,7 @@ export function QuranHomePage() {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold text-stone-900">{r.title}</span>
-                      <span className="text-[11px] text-stone-500">page {printedPage(r.page)}</span>
+                      <span className="text-[11px] text-stone-500">page {printedPage(mushaf, r.page)}</span>
                     </span>
                     {r.ar && <span className="font-quran text-lg text-emerald-900">{r.ar}</span>}
                   </button>
@@ -97,7 +118,7 @@ export function QuranHomePage() {
             )
           ) : (
             <>
-              <ContinueCard mushaf={mushaf} mark={mark} onOpen={(page) => open(page, 'continue')} />
+              <ContinueCard mushaf={mushaf} layout={layout} mark={mark} onOpen={(page) => open(page, 'continue')} />
 
               {/* Daily surahs */}
               {favs.length > 0 && (
@@ -160,7 +181,7 @@ export function QuranHomePage() {
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-sm font-semibold text-stone-900">{s.en}</span>
                                 <span className="text-[11px] text-stone-500">
-                                  {s.ayahs} ayahs · page {printedPage(s.page)}
+                                  {s.ayahs} ayahs · page {printedPage(mushaf, s.page)}
                                 </span>
                               </span>
                               <span className="font-quran text-lg text-emerald-900">{s.ar}</span>
@@ -184,7 +205,7 @@ export function QuranHomePage() {
               </section>
 
               <p className="text-center text-[11px] text-stone-400">
-                13-line IndoPak (Taj Company) layout, script &amp; font: Quranic Universal Library by Tarteel
+                {mushaf.layout.credit} layout, script &amp; font: Quranic Universal Library by Tarteel
               </p>
             </>
           )}
@@ -199,14 +220,16 @@ export function QuranHomePage() {
 /** Opens the "stopped here" line if marked, otherwise the last page read */
 function ContinueCard({
   mushaf,
+  layout,
   mark,
   onOpen,
 }: {
   mushaf: Mushaf
+  layout: Layout
   mark: { page: number; line: number } | null
   onOpen: (page: number) => void
 }) {
-  const page = Math.min(mark?.page ?? getLastPage(), mushaf.pages.length)
+  const page = Math.min(mark?.page ?? getLastPage(layout), mushaf.pages.length)
   const info = mushaf.pages[page - 1]
   const surah = info?.surah ? mushaf.surahs[info.surah - 1] : undefined
 
@@ -223,7 +246,7 @@ function ContinueCard({
         <div className="text-xs font-semibold tracking-wider text-emerald-100/90 uppercase">Continue reading</div>
         <div className="truncate text-lg font-bold">{surah?.en ?? 'Al-Fatihah'}</div>
         <div className="text-xs text-emerald-100">
-          Para {info?.juz} · Page {printedPage(page)}
+          Para {info?.juz} · Page {printedPage(mushaf, page)}
           {mark && ` · Line ${mark.line + 1}`}
         </div>
       </div>

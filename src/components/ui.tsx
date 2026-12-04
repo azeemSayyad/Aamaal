@@ -590,7 +590,7 @@ export function Segmented<T extends string>({
           aria-pressed={value === o.value}
           className={cn(
             'flex-1 font-semibold transition',
-            size === 'sm' ? 'rounded-full px-3 py-1 text-xs' : 'rounded-lg py-2 text-sm',
+            size === 'sm' ? 'rounded-full px-3 py-1 text-xs whitespace-nowrap' : 'rounded-lg py-2 text-sm',
             value === o.value ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500',
           )}
         >
